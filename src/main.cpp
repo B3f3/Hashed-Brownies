@@ -234,15 +234,14 @@ static std::size_t runBruteforce(const HashFormat& fmt, TargetMap& targets,
 int main(int argc, char* argv[]) {
     Options opt = parseArgs(argc, argv);
 
-    if (opt.wordlist.empty() || opt.hashes.empty()) {
+    // hashes always required; a wordlist is only needed in wordlist mode.
+    if (opt.hashes.empty() || (opt.mode != "brute" && opt.wordlist.empty())) {
         printUsage(argv[0]);
         return 0;
     }
 
-    std::ifstream wordlistFile(opt.wordlist);
     std::ifstream hashFile(opt.hashes);
-    if (!wordlistFile) { std::cerr << "cannot open wordlist: " << opt.wordlist << "\n"; return 1; }
-    if (!hashFile)     { std::cerr << "cannot open hashes: "   << opt.hashes   << "\n"; return 1; }
+    if (!hashFile) { std::cerr << "cannot open hashes: " << opt.hashes << "\n"; return 1; }
 
     std::unique_ptr<HashFormat> fmt = selectFormat(opt.format, hashFile);
     if (!fmt) { std::cerr << "could not determine hash format\n"; return 1; }
@@ -267,6 +266,8 @@ int main(int argc, char* argv[]) {
         }
         cracked = runBruteforce(*fmt, targets, charset, maxLen);
     } else {
+        std::ifstream wordlistFile(opt.wordlist);
+        if (!wordlistFile) { std::cerr << "cannot open wordlist: " << opt.wordlist << "\n"; return 1; }
         cracked = runWordlistAttack(wordlistFile, *fmt, targets);
     }
 
