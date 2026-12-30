@@ -11,6 +11,7 @@ understanding how they work, not production-grade performance or security.
 ## Features
 
 - Dictionary attack: hash each word in a wordlist and compare against the targets.
+- Brute force: try every combination of a charset up to a maximum length.
 - Hand-written MD5 and SHA-256, verified against published test vectors.
 - Pluggable hash formats behind a small `HashFormat` interface, so adding a new
   algorithm is a single new class.
@@ -21,22 +22,31 @@ understanding how they work, not production-grade performance or security.
 
 ## Build
 
-Requires a C++17 compiler (for example g++).
+Requires make and g++ with C++17 support. From the project root:
 
 ```
-cd src
-g++ -std=c++17 -Wall main.cpp Md5Format.cpp Sha256Format.cpp -o main
+make -C src/make
 ```
+
+This creates the `main` program in the project root. `make -C src/make clean`
+removes everything that was built.
 
 ## Usage
 
 ```
-./main --wordlist=<PATH> <PATH_TO_HASHES> [--format=<name>]
+./main --wordlist=<PATH> [options] <PATH_TO_HASHES>
+./main --mode=brute [options] <PATH_TO_HASHES>
 ```
 
 Arguments and flags can appear in any order:
 
-- `--wordlist=<PATH>`  Path to the wordlist file (required).
+- `--mode=<name>`      Attack mode: `wordlist` (default) or `brute`.
+- `--wordlist=<PATH>`  Path to the wordlist file (required in wordlist mode).
+- `--charset=<mask>`   Brute force: characters to try (default `?l?d`). Tokens:
+                       `?l` a-z, `?u` A-Z, `?d` 0-9, `?s` symbols and space,
+                       `??` a literal `?`. Quote it so the shell leaves it alone.
+- `--max-len=<N>`      Brute force: longest password to try (default 6).
+- `-h`, `--help`       Show the help.
 - `<PATH_TO_HASHES>`   File containing the target hashes, one per line (required).
 - `--format=<name>`    Hash type: `md5` or `sha256`. Optional; if omitted, the
                        format is detected from the hash length.
@@ -46,16 +56,22 @@ Arguments and flags can appear in any order:
 Auto-detect the format:
 
 ```
-./main --wordlist=rockyou.txt hashes
+./main --wordlist=data/rockyou.txt data/hashes
 ```
 
 Specify the format explicitly:
 
 ```
-./main --wordlist=rockyou.txt hashes --format=sha256
+./main --wordlist=data/rockyou.txt data/hashes --format=sha256
 ```
 
-On a match, the matched hash and the plaintext word are printed.
+Brute force up to 4 lowercase letters and digits:
+
+```
+./main --mode=brute --charset='?l?d' --max-len=4 data/hashes
+```
+
+On a match, the plaintext password and the username are printed.
 
 ## Supported formats
 
@@ -70,17 +86,23 @@ length. Use `--format` when you know the type.
 ## Project structure
 
 ```
+data/                   Sample hashes and wordlist
 src/
-  main.cpp              CLI parsing, format selection, cracking loop
+  main.cpp              CLI parsing, format selection, cracking loops
   Md5Format.cpp         MD5 implementation and Md5Format class
   Sha256Format.cpp      SHA-256 implementation and Sha256Format class
+  Output.cpp            Help text and all terminal output
   headers/
     HashFormat.h        The format interface (hash, parse, digest_size)
     Md5Format.h
+    Output.h
     Sha256Format.h
+  make/
+    Makefile
+  dependencies/         Generated .o and .d files (not in git)
 ```
 
-See `roadmap.md` for the planned milestones (brute force, mangling rules,
+See `roadmap.md` for the planned milestones (mangling rules,
 salted hashes, slow hashes, and more).
 
 ## Scope

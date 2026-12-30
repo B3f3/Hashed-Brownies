@@ -1,12 +1,11 @@
 #include "./headers/Md5Format.h"
+#include "./headers/Output.h"
 #include "./headers/Sha256Format.h"
 
-#include <iostream>
 #include <fstream>
 #include <unordered_map>
 #include <memory>
 #include <vector>
-#include <iomanip>
 #include <chrono>
 #include <utility>
 #include <string>
@@ -73,13 +72,15 @@ struct Options {
 
     std::string charset = "?l?d"; // default charset mask (lowercase + digits)
     std::string max_len = "6";    // default max length
+    bool help = false;
 };
 
 static Options parseArgs(int argc, char* argv[]) {
     Options opt;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg.rfind("--wordlist=", 0) == 0)      opt.wordlist = arg.substr(arg.find('=') + 1);
+        if (arg == "-h" || arg == "--help")        opt.help     = true;
+        else if (arg.rfind("--wordlist=", 0) == 0) opt.wordlist = arg.substr(arg.find('=') + 1);
         else if (arg.rfind("--format=", 0) == 0)   opt.format   = arg.substr(arg.find('=') + 1);
         else if (arg.rfind("--mode=", 0) == 0)     opt.mode     = arg.substr(arg.find('=') + 1);
         else if (arg.rfind("--charset=", 0) == 0)     opt.charset     = arg.substr(arg.find('=') + 1);
@@ -87,29 +88,6 @@ static Options parseArgs(int argc, char* argv[]) {
         else                                       opt.hashes   = arg;   // the bare positional
     }
     return opt;
-}
-
-static void printUsage(const char* prog) {
-    std::cout <<
-        "\n"
-        "  +==========================================+\n"
-        "  |          H A S H E D   B R O W N I E S   |\n"
-        "  |            password hash cracker         |\n"
-        "  +==========================================+\n"
-        "\n"
-        "  Usage:\n"
-        "    " << prog << " --wordlist=<PATH> <PATH_TO_HASHES> [--format=md5|sha256]\n"
-        "\n"
-        "  Options:\n"
-        "    --wordlist=<PATH>   Path to the wordlist file (required)\n"
-        "    --format=<name>     Hash type: md5 or sha256 (optional; auto-detected)\n"
-        "\n"
-        "  Arguments:\n"
-        "    <PATH_TO_HASHES>    File of target hashes, one 'username:hash' per line\n"
-        "\n"
-        "  Example:\n"
-        "    " << prog << " --wordlist=rockyou.txt hashes\n"
-        "\n";
 }
 
 
@@ -123,32 +101,32 @@ static std::unique_ptr<HashFormat> makeFormat(const std::string& name) {
     return nullptr;
 }
 
-// Pick a format by matching the hash length against each known format's digest size.
-static std::unique_ptr<HashFormat> detectFormat(const std::string& hashLine) {
+// Name the format whose digest size matches the hash length ("" if none does).
+static std::string detectFormat(const std::string& hashLine) {
     for (const char* name : { "md5", "sha256" }) {
         auto fmt = makeFormat(name);
         if (fmt && hashLine.size() == fmt->digest_size())
-            return fmt;
+            return name;
     }
-    return nullptr;
+    return "";
 }
 
-// Use the explicit name if given; otherwise auto-detect from the first target hash.
+// Use the explicit name if given; otherwise auto-detect from the first target hash
+// and store the detected name in `name`.
 // Leaves hashFile rewound to the start so the loader can read every line.
-static std::unique_ptr<HashFormat> selectFormat(const std::string& name, std::ifstream& hashFile) {
+static std::unique_ptr<HashFormat> selectFormat(std::string& name, std::ifstream& hashFile) {
     if (!name.empty())
         return makeFormat(name);
 
-    std::unique_ptr<HashFormat> fmt;
     std::string firstLine;
     if (getline(hashFile, firstLine)) {
         stripLineEnding(firstLine);
         std::string firstHash = splitTarget(firstLine).second;   // detect on the hash part only
-        fmt = detectFormat(firstHash);
+        name = detectFormat(firstHash);
     }
     hashFile.clear();     // reset EOF flag
     hashFile.seekg(0);    // rewind for the loader
-    return fmt;
+    return makeFormat(name);
 }
 
 
@@ -168,7 +146,7 @@ static TargetMap loadTargets(std::ifstream& hashFile, const HashFormat& fmt) {
 }
 
 // Hash each wordlist candidate once and check it against all targets.
-// Returns the number of hashes cracked; prints each crack John-style.
+// Returns the number of hashes cracked; prints each crack as it is found.
 static std::size_t runWordlistAttack(std::ifstream& wordlistFile, const HashFormat& fmt, TargetMap& targets) {
     std::size_t cracked = 0;
     std::string candidate;
@@ -177,8 +155,7 @@ static std::size_t runWordlistAttack(std::ifstream& wordlistFile, const HashForm
 
         auto it = targets.find(fmt.hash(candidate));
         if (it != targets.end()) {
-            for (const std::string& id : it->second)
-                std::cout << std::left << std::setw(16) << candidate << "(" << id << ")\n";
+            Output::crack(candidate, it->second);
             cracked++;
             targets.erase(it);                       // avoid re-reporting; enables early stop
             if (targets.empty()) break;
@@ -206,8 +183,7 @@ static std::size_t runBruteforce(const HashFormat& fmt, TargetMap& targets,
             // 2. Check it against the targets (same logic as the wordlist attack).
             auto it = targets.find(fmt.hash(candidate));
             if (it != targets.end()) {
-                for (const std::string& id : it->second)
-                    std::cout << std::left << std::setw(16) << candidate << "(" << id << ")\n";
+                Output::crack(candidate, it->second);
                 cracked++;
                 targets.erase(it);
                 if (targets.empty()) return cracked;   // everything cracked, stop early
@@ -234,46 +210,58 @@ static std::size_t runBruteforce(const HashFormat& fmt, TargetMap& targets,
 int main(int argc, char* argv[]) {
     Options opt = parseArgs(argc, argv);
 
+    if (opt.help) {
+        Output::usage(argv[0]);
+        return 0;
+    }
+
     // hashes always required; a wordlist is only needed in wordlist mode.
     if (opt.hashes.empty() || (opt.mode != "brute" && opt.wordlist.empty())) {
-        printUsage(argv[0]);
+        Output::usage(argv[0]);
         return 0;
     }
 
     std::ifstream hashFile(opt.hashes);
-    if (!hashFile) { std::cerr << "cannot open hashes: " << opt.hashes << "\n"; return 1; }
+    if (!hashFile) { Output::error("cannot open hashes: " + opt.hashes); return 1; }
 
+    const bool autoDetected = opt.format.empty();
     std::unique_ptr<HashFormat> fmt = selectFormat(opt.format, hashFile);
-    if (!fmt) { std::cerr << "could not determine hash format\n"; return 1; }
+    if (!fmt) { Output::error("could not determine hash format"); return 1; }
 
     TargetMap targets = loadTargets(hashFile, *fmt);
     std::size_t total = targets.size();
 
-    std::cout << "Loaded " << total << " password hash" << (total == 1 ? "" : "es")
-              << " (" << (opt.format.empty() ? "auto-detected" : opt.format) << ")\n";
+    // Validate the attack's inputs before announcing the run.
+    const bool brute = opt.mode == "brute";
+    std::ifstream wordlistFile;
+    std::string charset;
+    int maxLen = 0;
+    std::string attack;
 
-    auto start = std::chrono::steady_clock::now();
-    std::size_t cracked = 0;
-
-    if (opt.mode == "brute") {
-        std::string charset = expandCharset(opt.charset);   // ?l?d -> literal characters
-        int maxLen = 0;
+    if (brute) {
+        charset = expandCharset(opt.charset);   // ?l?d -> literal characters
         try {
             maxLen = std::stoi(opt.max_len);
         } catch (...) {
-            std::cerr << "invalid --max-len: " << opt.max_len << "\n";
+            Output::error("invalid --max-len: " + opt.max_len);
             return 1;
         }
-        cracked = runBruteforce(*fmt, targets, charset, maxLen);
+        attack = "brute force (charset " + opt.charset + ", up to "
+               + std::to_string(maxLen) + (maxLen == 1 ? " character)" : " characters)");
     } else {
-        std::ifstream wordlistFile(opt.wordlist);
-        if (!wordlistFile) { std::cerr << "cannot open wordlist: " << opt.wordlist << "\n"; return 1; }
-        cracked = runWordlistAttack(wordlistFile, *fmt, targets);
+        wordlistFile.open(opt.wordlist);
+        if (!wordlistFile) { Output::error("cannot open wordlist: " + opt.wordlist); return 1; }
+        attack = "wordlist (" + opt.wordlist + ")";
     }
 
-    auto secs = std::chrono::duration_cast<std::chrono::seconds>(
-                    std::chrono::steady_clock::now() - start).count();
-    std::cout << cracked << "g " << secs << "s DONE (" << cracked << "/" << total << " cracked)\n";
+    Output::runInfo({ opt.hashes, total, opt.format, autoDetected, attack });
+
+    auto start = std::chrono::steady_clock::now();
+    std::size_t cracked = brute ? runBruteforce(*fmt, targets, charset, maxLen)
+                                : runWordlistAttack(wordlistFile, *fmt, targets);
+    std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+
+    Output::summary(cracked, total, elapsed.count());
 
     return 0;
 }
