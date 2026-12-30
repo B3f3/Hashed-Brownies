@@ -42,6 +42,8 @@ Arguments and flags can appear in any order:
 
 - `--mode=<name>`      Attack mode: `wordlist` (default) or `brute`.
 - `--wordlist=<PATH>`  Path to the wordlist file (required in wordlist mode).
+- `--rules`            Wordlist mode: also try variants of each word (capitalized,
+                       reversed, and with a digit 0-9 added).
 - `--charset=<mask>`   Brute force: characters to try (default `?l?d`). Tokens:
                        `?l` a-z, `?u` A-Z, `?d` 0-9, `?s` symbols and space,
                        `??` a literal `?`. Quote it so the shell leaves it alone.
@@ -91,11 +93,13 @@ src/
   main.cpp              CLI parsing, format selection, cracking loops
   Md5Format.cpp         MD5 implementation and Md5Format class
   Sha256Format.cpp      SHA-256 implementation and Sha256Format class
+  Rules.cpp             Mangling rules (word variants)
   Output.cpp            Help text and all terminal output
   headers/
     HashFormat.h        The format interface (hash, parse, digest_size)
     Md5Format.h
     Output.h
+    Rules.h
     Sha256Format.h
   make/
     Makefile

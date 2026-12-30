@@ -78,6 +78,7 @@ void usage(const std::string& prog) {
 
     heading("Wordlist mode");
     option("--wordlist=<PATH>", "File of candidate passwords, one per line (required)");
+    option("--rules",           "Also try variants: capitalized, reversed, digit added");
 
     heading("Brute-force mode");
     option("--charset=<mask>", "Characters to try (default: ?l?d)");

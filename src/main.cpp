@@ -1,5 +1,6 @@
 #include "./headers/Md5Format.h"
 #include "./headers/Output.h"
+#include "./headers/Rules.h"
 #include "./headers/Sha256Format.h"
 
 #include <fstream>
@@ -72,6 +73,7 @@ struct Options {
 
     std::string charset = "?l?d"; // default charset mask (lowercase + digits)
     std::string max_len = "6";    // default max length
+    bool rules = false;           // also try mangled variants of each word
     bool help = false;
 };
 
@@ -80,6 +82,7 @@ static Options parseArgs(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "-h" || arg == "--help")        opt.help     = true;
+        else if (arg == "--rules")                 opt.rules    = true;
         else if (arg.rfind("--wordlist=", 0) == 0) opt.wordlist = arg.substr(arg.find('=') + 1);
         else if (arg.rfind("--format=", 0) == 0)   opt.format   = arg.substr(arg.find('=') + 1);
         else if (arg.rfind("--mode=", 0) == 0)     opt.mode     = arg.substr(arg.find('=') + 1);
@@ -146,19 +149,26 @@ static TargetMap loadTargets(std::ifstream& hashFile, const HashFormat& fmt) {
 }
 
 // Hash each wordlist candidate once and check it against all targets.
+// With useRules, every mangled variant of each word is tried as well.
 // Returns the number of hashes cracked; prints each crack as it is found.
-static std::size_t runWordlistAttack(std::ifstream& wordlistFile, const HashFormat& fmt, TargetMap& targets) {
+static std::size_t runWordlistAttack(std::ifstream& wordlistFile, const HashFormat& fmt, TargetMap& targets,
+                                     bool useRules) {
     std::size_t cracked = 0;
-    std::string candidate;
-    while (getline(wordlistFile, candidate)) {
-        stripLineEnding(candidate);                  // don't lowercase — passwords are case-sensitive
+    std::string word;
+    while (getline(wordlistFile, word)) {
+        stripLineEnding(word);                       // don't lowercase — passwords are case-sensitive
 
-        auto it = targets.find(fmt.hash(candidate));
-        if (it != targets.end()) {
-            Output::crack(candidate, it->second);
-            cracked++;
-            targets.erase(it);                       // avoid re-reporting; enables early stop
-            if (targets.empty()) break;
+        std::vector<std::string> candidates = { word };
+        if (useRules) candidates = applyRules(word);
+
+        for (const std::string& candidate : candidates) {
+            auto it = targets.find(fmt.hash(candidate));
+            if (it != targets.end()) {
+                Output::crack(candidate, it->second);
+                cracked++;
+                targets.erase(it);                   // avoid re-reporting; enables early stop
+                if (targets.empty()) return cracked;
+            }
         }
     }
     return cracked;
@@ -251,14 +261,14 @@ int main(int argc, char* argv[]) {
     } else {
         wordlistFile.open(opt.wordlist);
         if (!wordlistFile) { Output::error("cannot open wordlist: " + opt.wordlist); return 1; }
-        attack = "wordlist (" + opt.wordlist + ")";
+        attack = "wordlist (" + opt.wordlist + (opt.rules ? ", with rules)" : ")");
     }
 
     Output::runInfo({ opt.hashes, total, opt.format, autoDetected, attack });
 
     auto start = std::chrono::steady_clock::now();
     std::size_t cracked = brute ? runBruteforce(*fmt, targets, charset, maxLen)
-                                : runWordlistAttack(wordlistFile, *fmt, targets);
+                                : runWordlistAttack(wordlistFile, *fmt, targets, opt.rules);
     std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
 
     Output::summary(cracked, total, elapsed.count());
